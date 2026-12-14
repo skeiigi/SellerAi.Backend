@@ -9,7 +9,7 @@ record LiveConnectionInput(string? Marketplace, string? Token, long? ClientId, l
 record LiveSale(string Sku, DateOnly Date, int Quantity, string? Name);
 record LiveStock(string Sku, int? Quantity);
 record LiveImport(string Marketplace, string Account, string SalesBasis, DateOnly From, DateOnly To,
-    DateTimeOffset StockObservedAt, LiveSale[] Sales, LiveStock[] Stocks, bool IsPartial = false, IReadOnlyDictionary<string, string>? ProductTitles = null)
+    DateTimeOffset StockObservedAt, LiveSale[] Sales, LiveStock[] Stocks, bool IsPartial = false, IReadOnlyDictionary<string, string>? ProductTitles = null, bool IsSampleReport = false)
 {
     public Observation[] ToObservations(int? leadDays)
     {
@@ -27,7 +27,7 @@ record LiveImport(string Marketplace, string Account, string SalesBasis, DateOnl
                     var day = From.AddDays(offset);
                     return new Observation(Marketplace, Account, sku, name[..Math.Min(name.Length, 150)], day,
                         daily.GetValueOrDefault(day), day == To ? stock.GetValueOrDefault(sku) : null,
-                        leadDays, day == To ? StockObservedAt : null, SalesBasis, FromMarketplaceApi: true);
+                        leadDays, day == To ? StockObservedAt : null, SalesBasis, FromMarketplaceApi: !IsSampleReport);
                 });
             }).ToArray();
     }
@@ -44,6 +44,7 @@ sealed partial class MarketplaceImport(HttpClient client)
         var token = ValidateSettings(input);
         var end = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(3)).DateTime).AddDays(-1);
         var start = end.AddDays(-27);
+        if (IsSample(input)) return LoadSample(input, start, end, cancellation);
         return input.Marketplace switch
         {
             "Wildberries" => Wildberries(token, ReadWbToken(token), start, end, cancellation),
@@ -73,6 +74,11 @@ sealed partial class MarketplaceImport(HttpClient client)
     public async Task<string> CheckAccess(LiveConnectionInput input, CancellationToken cancellation)
     {
         var token = ValidateSettings(input);
+        if (IsSample(input))
+        {
+            await Task.Delay(Random.Shared.Next(1200, 2201), cancellation);
+            return SampleAccount(input);
+        }
         switch (input.Marketplace)
         {
             case "Wildberries":

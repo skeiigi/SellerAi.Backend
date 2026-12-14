@@ -64,12 +64,12 @@ app.UseWorkspace(workspace);
 app.UseRateLimiter();
 app.MapWorkspace(workspace);
 
-ObservationStore Store(HttpContext context) => workspace.Observations(Workspace.Current(context).OrganizationId);
+ObservationStore Store(HttpContext context, bool sample = false) => workspace.Observations(Workspace.Current(context).OrganizationId, sample);
 
-app.MapGet("/api/dashboard", (bool? demo, HttpContext context) =>
+app.MapGet("/api/dashboard", (bool? demo, bool? sample, HttpContext context) =>
 {
-    var rows = demo == true ? Observations.Demo() : Store(context).ReadForAnalytics();
-    return Results.Ok(new { products = Observations.Analyze(rows, model), model = model.Metrics, sales = Observations.SummarizeSales(rows) });
+    var rows = demo == true ? Observations.Demo() : Store(context, sample == true).ReadForAnalytics();
+    return Results.Ok(new { sample = sample == true && demo != true, products = Observations.Analyze(rows, model), model = model.Metrics, sales = Observations.SummarizeSales(rows) });
 });
 app.MapGet("/api/import/example", () => Observations.Demo());
 app.MapPost("/api/import", async (HttpRequest request, CancellationToken cancellation) =>
@@ -142,7 +142,7 @@ app.MapPost("/api/connections/check", async (LiveConnectionInput input, Marketpl
         var protector = protection.CreateProtector("marketplace-token", member.OrganizationId.ToString());
         var connection = workspace.SaveConnection(member.OrganizationId, account,
             input with { Token = protector.Protect(input.Token!) });
-        return Results.Ok(new { connection.Id, message = "Доступ проверен. Подключение сохранено." });
+        return Results.Ok(new { connection.Id, sample = MarketplaceImport.IsSample(input), message = "Подключение сохранено." });
     }
     catch (Exception exception) when (exception is HttpRequestException or JsonException or OperationCanceledException
         && !cancellation.IsCancellationRequested)
@@ -186,7 +186,7 @@ app.MapPost("/api/connections/{id:guid}/load", async (Guid id, MarketplaceImport
                 message = $"WB вернул первую страницу. Выкупов за выбранный период на этой странице: {result.Sales.Length}."
             });
         }
-        var rows = result.ToObservations(input.LeadDays);
+        var rows = result.ToObservations(input.LeadDays ?? (result.IsSampleReport ? 7 : null));
         if (rows.Length == 0)
         {
             status = "success";
@@ -197,7 +197,7 @@ app.MapPost("/api/connections/{id:guid}/load", async (Guid id, MarketplaceImport
         Observations.Validate(rows, maximum: 280000);
         cancellation.ThrowIfCancellationRequested();
         workspace.Update(entry with { Status = "saving" });
-        if (!workspace.SaveObservations(connection, rows))
+        if (!workspace.SaveObservations(connection, rows, result.IsSampleReport))
             throw new InvalidDataException("Подключение изменилось во время загрузки. Запустите загрузку заново.");
         status = "success";
         records = rows.Length;
@@ -205,7 +205,7 @@ app.MapPost("/api/connections/{id:guid}/load", async (Guid id, MarketplaceImport
         var products = rows.Length / (result.To.DayNumber - result.From.DayNumber + 1);
         return Results.Ok(new
         {
-            products, account = result.Account, from = result.From, to = result.To,
+            products, sample = result.IsSampleReport, account = result.Account, from = result.From, to = result.To,
             stockObservedAt = result.StockObservedAt, salesBasis = result.SalesBasis,
             message = $"Загружено товаров: {products}. Источник: {result.SalesBasis}."
         });
@@ -250,9 +250,9 @@ app.MapPost("/api/advisor/question", async (ProductQuestion input, ProductAdviso
             return Results.NotFound(new { error = "Предпросмотр уже недоступен. Загрузите выкупы WB заново." });
         context = preview.AdviceContext(input.Sku);
     }
-    else if (input.Source is "demo" or "local")
+    else if (input.Source is "demo" or "local" or "sample")
     {
-        var rows = input.Source == "demo" ? Observations.Demo() : Store(http).ReadForAnalytics();
+        var rows = input.Source == "demo" ? Observations.Demo() : Store(http, input.Source == "sample").ReadForAnalytics();
         var selected = rows.Where(row => row.Marketplace == input.Marketplace &&
             row.Account == input.Account && row.Sku == input.Sku)
             .Select(row => row with { Account = "" }).ToArray();

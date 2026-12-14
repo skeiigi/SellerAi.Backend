@@ -21,7 +21,7 @@ sealed class Workspace(string path)
     private readonly object gate = new();
     private readonly PasswordHasher<string> passwords = new();
     private readonly State state = File.Exists(path) ? JsonSerializer.Deserialize<State>(File.ReadAllText(path))! : new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, ObservationStore> stores = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid Organization, bool Sample), ObservationStore> stores = new();
 
     private sealed record State
     {
@@ -38,8 +38,8 @@ sealed class Workspace(string path)
         File.Move(path + ".tmp", path, true);
     }
 
-    public ObservationStore Observations(Guid organization) => stores.GetOrAdd(organization, id =>
-        new ObservationStore(Path.Combine(Path.GetDirectoryName(path)!, "organizations", id.ToString("N"), "observations.json")));
+    public ObservationStore Observations(Guid organization, bool sample = false) => stores.GetOrAdd((organization, sample), key =>
+        new ObservationStore(Path.Combine(Path.GetDirectoryName(path)!, "organizations", key.Organization.ToString("N"), key.Sample ? "samples.json" : "observations.json")));
 
     public Member? Find(Guid id) { lock (gate) return state.Members.Find(m => m.Id == id && m.Active); }
 
@@ -104,7 +104,7 @@ sealed class Workspace(string path)
     public object[] Connections(Guid organization)
     {
         lock (gate) return state.Connections.Where(c => c.OrganizationId == organization)
-            .Select(c => (object)new { c.Id, c.Account, c.CheckedAt, c.Settings.Marketplace }).ToArray();
+            .Select(c => (object)new { c.Id, c.Account, c.CheckedAt, c.Settings.Marketplace, sample = c.Account is "Ozon · 1847632" or "Маркет · 92746185" }).ToArray();
     }
 
     public Connection SaveConnection(Guid organization, string account, LiveConnectionInput encrypted)
@@ -121,12 +121,12 @@ sealed class Workspace(string path)
         }
     }
 
-    public bool SaveObservations(Connection connection, Observation[] rows)
+    public bool SaveObservations(Connection connection, Observation[] rows, bool sample)
     {
         lock (gate)
         {
             if (!state.Connections.Contains(connection)) return false;
-            Observations(connection.OrganizationId).Merge(rows);
+            Observations(connection.OrganizationId, sample).Merge(rows);
             return true;
         }
     }
