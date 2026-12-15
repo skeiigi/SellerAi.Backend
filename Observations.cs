@@ -32,7 +32,7 @@ static class Observations
     static bool ValidText(string? value, int limit = 150) => !string.IsNullOrWhiteSpace(value) && value.Length <= limit
         && value == value.Trim();
 
-    public static object[] Analyze(Observation[] rows, DemandModel model)
+    public static object[] Analyze(Observation[] rows, DemandModel model, bool includeChart = false)
     {
         return rows.GroupBy(row => (row.Marketplace, row.Account, row.Sku)).Select(group =>
         {
@@ -64,6 +64,7 @@ static class Observations
                 forecastTo = complete ? last.Date.AddDays(14) : (DateOnly?)null,
                 daily, forecast, sevenDayForecast = ranges?.Week, fourteenDayForecast = ranges?.Fortnight,
                 replenish, demandUntilDelivery, unitsAtRisk, risk, issue,
+                chartHistory = includeChart ? group.OrderBy(row => row.Date).Select(row => new { row.Date, row.Sold, row.SalesBasis }).ToArray() : null,
                 history = recent.Select(row => new { row.Date, row.Sold }).ToArray()
             };
         }).ToArray();

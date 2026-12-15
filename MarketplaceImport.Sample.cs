@@ -6,7 +6,9 @@ sealed partial class MarketplaceImport
     internal static bool IsSample(LiveConnectionInput input)
     {
         var key = input.Token?.Trim();
-        if (key is not ("SELLERAI-DEMO" or OzonSampleKey or MarketSampleKey)) return false;
+        if (string.Equals(key, "SELLERAI-DEMO", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Общий демотокен отключён. Используйте ключ и ID конкретного учебного кабинета.");
+        if (key is not (OzonSampleKey or MarketSampleKey)) return false;
         return input.Marketplace switch
         {
             "Ozon" when key == OzonSampleKey && input.ClientId != 1847632 =>
@@ -15,8 +17,8 @@ sealed partial class MarketplaceImport
                 throw new InvalidDataException("Проверьте Campaign ID для этого ключа Маркета."),
             "Яндекс Маркет" when key == MarketSampleKey && input.PartnerWarehouseId != 58372914 =>
                 throw new InvalidDataException("Проверьте ID самостоятельного склада для этого ключа и Campaign ID."),
-            "Ozon" when key != MarketSampleKey => true,
-            "Яндекс Маркет" when key != OzonSampleKey => true,
+            "Ozon" when key == OzonSampleKey => true,
+            "Яндекс Маркет" when key == MarketSampleKey => true,
             _ => throw new InvalidDataException("Ключ не соответствует выбранной площадке.")
         };
     }

@@ -55,7 +55,6 @@ app.Use(async (context, next) =>
     await next(context);
 });
 
-
 var model = DemandModel.Train();
 workspace.RecoverLoads();
 var activeLoads = new System.Collections.Concurrent.ConcurrentDictionary<Guid, byte>();
@@ -69,7 +68,7 @@ ObservationStore Store(HttpContext context, bool sample = false) => workspace.Ob
 app.MapGet("/api/dashboard", (bool? demo, bool? sample, HttpContext context) =>
 {
     var rows = demo == true ? Observations.Demo() : Store(context, sample == true).ReadForAnalytics();
-    return Results.Ok(new { sample = sample == true && demo != true, products = Observations.Analyze(rows, model), model = model.Metrics, sales = Observations.SummarizeSales(rows) });
+    return Results.Ok(new { sample = sample == true && demo != true, products = Observations.Analyze(rows, model, includeChart: true), model = model.Metrics, sales = Observations.SummarizeSales(rows) });
 });
 app.MapGet("/api/import/example", () => Observations.Demo());
 app.MapPost("/api/import", async (HttpRequest request, CancellationToken cancellation) =>
@@ -107,25 +106,6 @@ app.MapPost("/api/import", async (HttpRequest request, CancellationToken cancell
         workspace.Update(entry with { Status = status, Records = records, Message = message, FinishedAt = DateTimeOffset.UtcNow });
     }
 });
-app.MapPost("/api/connections/demo", (DemoConnectionInput input) =>
-{
-    if (input.Marketplace == "Wildberries")
-        return Results.BadRequest(new { error = "Данные Wildberries загружаются через API реального кабинета." });
-    if (string.IsNullOrWhiteSpace(input.Token))
-        return Results.BadRequest(new { error = "Введите тестовый токен." });
-
-    var rows = Observations.Demo().Where(row => row.Marketplace == input.Marketplace).ToArray();
-    if (rows.Length == 0)
-        return Results.BadRequest(new { error = "Выберите поддерживаемую площадку." });
-
-    return Results.Ok(new
-    {
-        message = $"Демо подключено · {input.Marketplace}",
-        demoProducts = Observations.Analyze(rows, model),
-        model = model.Metrics,
-        sales = Observations.SummarizeSales(rows)
-    });
-});
 app.MapGet("/api/connections", (HttpContext context) => workspace.Connections(Workspace.Current(context).OrganizationId));
 app.MapGet("/api/loads", (HttpContext context) => workspace.History(Workspace.Current(context).OrganizationId));
 app.MapDelete("/api/connections/{id:guid}", (Guid id, HttpContext context) =>
@@ -142,7 +122,9 @@ app.MapPost("/api/connections/check", async (LiveConnectionInput input, Marketpl
         var protector = protection.CreateProtector("marketplace-token", member.OrganizationId.ToString());
         var connection = workspace.SaveConnection(member.OrganizationId, account,
             input with { Token = protector.Protect(input.Token!) });
-        return Results.Ok(new { connection.Id, sample = MarketplaceImport.IsSample(input), message = "Подключение сохранено." });
+        var sample = MarketplaceImport.IsSample(input);
+        return Results.Ok(new { connection.Id, sample, message = (sample ? "Учебный кабинет сохранён." : "Подключение сохранено.")
+            + " Нажмите «Загрузить данные» у нужного кабинета." });
     }
     catch (Exception exception) when (exception is HttpRequestException or JsonException or OperationCanceledException
         && !cancellation.IsCancellationRequested)
@@ -182,6 +164,8 @@ app.MapPost("/api/connections/{id:guid}/load", async (Guid id, MarketplaceImport
             return Results.Ok(new
             {
                 preview = new { snapshotId, result.From, result.To, totalProducts = snapshot.Items.Length,
+                    daily = result.Sales.GroupBy(sale => sale.Date).OrderBy(group => group.Key)
+                        .Select(group => new { date = group.Key, sold = group.Sum(sale => sale.Quantity) }),
                     items = snapshot.Items.Take(50) },
                 message = $"WB вернул первую страницу. Выкупов за выбранный период на этой странице: {result.Sales.Length}."
             });
@@ -294,5 +278,3 @@ app.MapPost("/api/advisor/question", async (ProductQuestion input, ProductAdviso
     }
 });
 app.Run();
-
-record DemoConnectionInput(string? Marketplace, string? Token);
